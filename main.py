@@ -399,7 +399,10 @@ def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
     finally:
         if tab:
             time.sleep(2)  # 增加延迟，确保消息发送成功
-            page.close_tabs(tabs_or_ids=tab)
+            try:
+                tab.close()
+            except Exception as e:
+                logger.warning('关闭标签页失败: %s', e)
             if tab_title and sent_message:
                 success_counter.update([tab_title])
                 logger.info(f"已留言, {len(success_counter)}/{total_len}, 标题:{tab_title}, url: {url}\n")
