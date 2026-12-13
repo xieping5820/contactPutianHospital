@@ -51,13 +51,21 @@ with open('config.yaml', 'r', encoding='utf-8') as config_file:
 # 关闭单例标签页对象模式
 
 # http://g1879.gitee.io/drissionpagedocs/ChromiumPage/browser_options/
+_chromium = config['browser']['chrome_options']
 co = (ChromiumOptions()
-.no_imgs(config['browser']['chrome_options']['no_imgs'])  # 加载图片
-.headless(config['browser']['chrome_options']['headless'])  # 有界面模式
-.auto_port(config['browser']['chrome_options']['auto_port'])  # 自动获取端口
-# .set_proxy("xxxxx")
-.set_user_agent(UserAgent().random)  # 随机UserAgent
-.set_browser_path(config['browser']['chrome_options']['browser_path']))  # 修正浏览器路径设置方法
+.no_imgs(_chromium['no_imgs'])  # 加载图片
+.headless(_chromium['headless'])  # 有界面模式
+.auto_port(_chromium['auto_port'])  # 自动获取端口
+.set_user_agent(UserAgent().random))  # 随机UserAgent
+
+_browser_path = str(_chromium.get('browser_path') or '').strip()
+if _browser_path and os.path.exists(_browser_path):
+    co.set_browser_path(_browser_path)
+    logger.info('使用指定浏览器: %s', _browser_path)
+elif _browser_path:
+    logger.warning('配置的浏览器路径不存在，改用自动探测: %s', _browser_path)
+else:
+    logger.info('未配置 browser_path，使用 DrissionPage 自动探测 Chrome/Edge')
 
 BAIDU_URL = config['browser']['baidu_url']
 TEL_NUMBER = config['browser']['tel_number']  # 手机号码
@@ -300,8 +308,6 @@ def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
     try:
         if STOP_EVENT.is_set():
             return
-        # tid = page.new_tab(url)
-        # tab = page.get_tab(tid)
         url = url.strip()
         tab = page.new_tab(url)
         tab.wait.load_start(timeout=5)

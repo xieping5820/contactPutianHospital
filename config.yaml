@@ -8,9 +8,9 @@ browser:
     no_imgs: false
     headless: false
     auto_port: true
-    user_data_dir: 'C:\\Users\\Administrator\\.ego-auto-profile'
-    profile_directory: 'Default'
-    browser_path: 'C:\Program Files\Citro Labs\ego lite\Application\ego.exe'
+    # auto_port=true 时使用独立临时配置目录
+    # 留空则自动探测 Chrome/Edge，也可填 Muse、ego 等 Chromium 内核浏览器 exe 路径
+    browser_path: ''
 
 # 交互文本模板
 interaction_templates:
