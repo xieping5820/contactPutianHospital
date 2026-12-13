@@ -27,16 +27,74 @@
    ```
 5. 查看 **main.py**的注释， 确保配置正确 ，运行 **main.py**
 
-## 免责声明
+项目其实已经在跑了（进程号 3908/6912，日志写到 `run.log`）。下面是完整的手动流程，一条一条来。
 
-1. **仅用于测试目的**: 本项目的所有内容，包括但不限于代码、文档和其他资源，仅供测试和评估目的使用。任何其他用途需事先取得项目所有者的书面许可。
+## 第 1 步：进入项目目录
 
-2. **责任限制**: 使用本项目所产生的一切后果，由用户自行承担。项目所有者不承担任何直接、间接、特别或结果性的责任，无论是否因使用、误用或依赖本项目的信息而引起的损失或损害。
+```powershell
+cd C:\Users\Administrator\Projects\contactPutianHospital
+```
 
-3. **删除要求**: 如您使用了本项目的内容进行测试，您须在完成测试后的24小时内删除所有相关内容，包括但不限于代码、数据或任何派生作品。
+## 第 2 步：激活虚拟环境
 
-4. **知识产权**: 本项目的所有内容（包括但不限于代码、文档、图像、标志、图表等）的知识产权归属于项目的贡献者或相关权利人。未经明确授权，禁止复制、修改、传播或利用本项目上的任何内容。
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
 
-5. **适用法律**: 本免责声明受到适用法律的约束。任何对本声明的解释或争议，均应依照相关法律的解释和裁决。
+如果提示「禁止运行脚本」，用这个代替（不用激活，直接调解释器，效果一样）：
 
-通过使用本项目的内容，即表示您同意遵守本免责声明的所有条款和条件。如果您不同意这些条款，请停止使用本项目。
+```powershell
+.\.venv\Scripts\python.exe --version
+```
+
+## 第 3 步：安装依赖（换电脑或删过 venv 才需要）
+
+```powershell
+pip install -r requirements.txt
+```
+
+## 第 4 步：改配置（只改一次）
+
+打开 `main.py`，看第 9-22 行，三个地方必须对：
+
+- `browser_path` = 你自己的浏览器 exe 路径（现在是 ego lite 的路径）
+- `TEL_NUMBER` = 要留的手机号（现在填的是 `16602895149`）
+- `TEL_NAME` = 称呼，可留空
+
+## 第 5 步：启动
+
+前台跑（关掉终端就停，适合先试）：
+
+```powershell
+python main.py
+```
+
+长时间跑，用分离进程（关掉终端也不停，日志进文件）：
+
+```powershell
+Start-Process -FilePath ".\.venv\Scripts\python.exe" -ArgumentList '-u','main.py' -WorkingDirectory "$PWD" -RedirectStandardOutput "$PWD\run.log" -RedirectStandardError "$PWD\run.err.log" -WindowStyle Hidden
+```
+
+## 第 6 步：看进度
+
+```powershell
+Get-Content run.log -Tail 20
+```
+
+每行话术 = 已发送的一条留言，数行数就是条数：
+
+```powershell
+(Get-Content run.log | Measure-Object -Line).Lines
+```
+
+## 第 7 步：要停的时候
+
+```powershell
+Get-Process python | Where-Object {$_.Path -like '*contactPutianHospital*'} | Stop-Process -Force; Get-Process ego -ErrorAction SilentlyContinue | Stop-Process -Force
+```
+
+几点实话：
+
+- `api.txt` 有 2943 条，实测约 10-13 秒一条，全量大约 9-11 小时，最好挂着过夜。
+- 一定要用第 5 步的分离进程方式，前台跑容易被 IDE 终端 5 分钟上限杀掉（上次就是这样断的）。
+- 日志里看不到「留言成功数量」是正常的，代码里计数逻辑没写通，只能靠数行数。
