@@ -106,13 +106,13 @@ deduplication:
 # 对话模式配置
 dialogue_mode:
   # 可选模式：template（模板）, ai（AI生成）, hybrid（混合模式）
-  mode: 'template'
+  mode: 'ai'
 
   ai_config:
     provider: 'custom'
-    base_url: 'https://your-api-host.example.com'
-    api_key: 'YOUR_API_KEY_HERE'
-    model: 'your-model-name'
+    base_url: 'http://127.0.0.1:3425'
+    api_key: 'magpie'
+    model: 'workbuddy/deepseek-v4.1-flash'
 
     prompt_template: |
       你是一个对话生成助手，刚刚进入“{hospital_name}”的主页聊天界面，作为访客准备开始咨询，并看到对方自动发出以下的欢迎消息（对话上下文）：
@@ -136,6 +136,13 @@ dialogue_mode:
       frequency_penalty: 0.5
       presence_penalty: 0.5
       reasoning: false
+
+# 运行稳定性配置
+runtime:
+  # 单条链接处理超时（秒）：超过则判定卡死，跳过该条并重启浏览器
+  step_timeout: 120
+  # 每处理多少条重启一次浏览器，0 表示不重启
+  restart_every: 200
 
 # 抓取新链接（catchad/catch.py）配置
 catchad:

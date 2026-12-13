@@ -3,8 +3,13 @@ from datetime import datetime
 from collections import Counter
 from urllib.parse import urlparse, parse_qs
 from fake_useragent import UserAgent
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from DrissionPage import ChromiumPage, ChromiumOptions
+
+try:
+    from DrissionPage._functions.settings import Settings
+except Exception:
+    Settings = None
 
 try:
     import msvcrt  # Windows: 用于无回车按键检测（按 q 退出）
@@ -71,6 +76,15 @@ BAIDU_URL = config['browser']['baidu_url']
 TEL_NUMBER = config['browser']['tel_number']  # 手机号码
 TEL_NAME = config['browser']['tel_name']  # 名字(可选)
 ENABLE_OTP = config['browser']['enable_otp']  # 是否启用验证码功能
+
+# 运行稳定性配置
+RUNTIME_CONFIG = config.get('runtime', {}) or {}
+STEP_TIMEOUT = int(RUNTIME_CONFIG.get('step_timeout', 120))  # 单条处理超时（秒）
+RESTART_EVERY = int(RUNTIME_CONFIG.get('restart_every', 200))  # 每处理多少条重启浏览器
+
+if Settings is not None:
+    Settings.set_cdp_timeout(20)  # CDP 调用最多等待 20 秒，避免无限阻塞
+logger.info('稳定性配置：单条超时 %s 秒，每 %s 条重启浏览器', STEP_TIMEOUT, RESTART_EVERY)
 
 titles = config['interaction_templates']['titles'] # 定义医生和护士的称谓
 relatives = config['interaction_templates']['relatives'] # 定义亲属的称谓
@@ -294,6 +308,45 @@ def generate_message(config, full_context):
     
     return f"{greeting}{title}，{relative}{TEL_NAME}{situation}，{contact_method}。"
 
+def create_page():
+    """启动或接管浏览器，并打开百度首页作为常驻页面"""
+    try:
+        page = ChromiumPage(addr_or_opts='127.0.0.1:9222')
+        _ = page.title
+        logger.info('成功接管已启动的浏览器 (127.0.0.1:9222)')
+    except Exception as e:
+        logger.info('未检测到已启动的浏览器 (127.0.0.1:9222)，正在启动新实例... (%s)', e)
+        page = ChromiumPage(addr_or_opts=co)
+    page.get(BAIDU_URL)
+    page.wait.load_start(timeout=5)
+    return page
+
+
+def restart_browser(page):
+    """关闭当前浏览器并重新创建，用于定期清理或卡死恢复"""
+    if page is not None:
+        try:
+            page.quit()
+        except Exception as e:
+            logger.warning('关闭浏览器失败: %s', e)
+    time.sleep(1)
+    return create_page()
+
+
+def run_step(func, timeout, *args):
+    """带超时执行单条任务；超时返回 False，调用方据此跳过该条并重启浏览器"""
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(func, *args)
+    try:
+        future.result(timeout=timeout)
+        return True
+    except FuturesTimeoutError:
+        logger.error('单条处理超过 %s 秒未完成，判定卡死并跳过', timeout)
+        return False
+    finally:
+        executor.shutdown(wait=False)
+
+
 def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
     """
     处理网页标签函数，增加上下文检测逻辑
@@ -305,15 +358,19 @@ def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
     tab = None
     tab_title = None
     sent_message = False
+    t_open = t_find = t_gen = t_send = t_close = 0.0
     try:
         if STOP_EVENT.is_set():
             return
         url = url.strip()
+        _t = time.time()
         tab = page.new_tab(url)
         tab.wait.load_start(timeout=5)
+        t_open = time.time() - _t
         if STOP_EVENT.is_set():
             return
         tab_title = tab.title
+        _t = time.time()
 
         # 检测机构聊天界面上下文
         # 使用合并的CSS选择器，避免顺序查找导致的超时等待
@@ -360,7 +417,8 @@ def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
         if not component_input:
             logger.info('跳过：未找到输入框 | 标题:%s | url:%s', tab_title, url)
             return
-            
+
+        t_find = time.time() - _t
         component_input.clear()
 
         if ENABLE_TITLE_DEDUP and tab_title and success_counter[tab_title] > 0:
@@ -370,10 +428,12 @@ def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
         # 使用消息生成函数
         start_gen_time = time.time()
         template = generate_message(config, full_context)
-        logger.info(f"生成消息耗时: {time.time() - start_gen_time:.2f}s\n{template}")
+        t_gen = time.time() - start_gen_time
+        logger.info(f"生成消息耗时: {t_gen:.2f}s\n{template}")
         if STOP_EVENT.is_set():
             return
 
+        _t = time.time()
         component_input.input(template)
         component_input.input('\n')  # 按Enter发送消息
 
@@ -398,6 +458,7 @@ def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
                 sent_message = True
             except Exception as e2:
                 logger.error(f"JS点击也失败: {e2}")
+        t_send = time.time() - _t
         time.sleep(2)  # 等待发送完成
 
     except Exception as e:
@@ -405,13 +466,17 @@ def process_tab(page:ChromiumPage, url:str, success_counter:Counter, total_len):
     finally:
         if tab:
             time.sleep(2)  # 增加延迟，确保消息发送成功
+            _t = time.time()
             try:
                 tab.close()
             except Exception as e:
                 logger.warning('关闭标签页失败: %s', e)
+            t_close = time.time() - _t
             if tab_title and sent_message:
                 success_counter.update([tab_title])
                 logger.info(f"已留言, {len(success_counter)}/{total_len}, 标题:{tab_title}, url: {url}\n")
+            logger.info('单条耗时: 打开 %.1fs | 找框 %.1fs | 生成 %.1fs | 发送 %.1fs | 关闭 %.1fs',
+                        t_open, t_find, t_gen, t_send, t_close)
 
 def iterate_api(file_path):
     """
@@ -424,19 +489,9 @@ def iterate_api(file_path):
     :param file_path: API文件路径
     """
 
-    # 尝试接管已启动的浏览器（端口9222），若失败则启动新浏览器实例
-    try:
-        page = ChromiumPage(addr_or_opts='127.0.0.1:9222')
-        # 简单验证连接状态（获取当前URL或标题，若未连接成功通常会抛出异常）
-        _ = page.title
-        logger.info("成功接管已启动的浏览器 (127.0.0.1:9222)")
-    except Exception as e:
-        logger.info(f"未检测到已启动的浏览器 (127.0.0.1:9222)，正在启动新实例... ({e})")
-        page = ChromiumPage(addr_or_opts=co)
+    page = create_page()
 
     try:
-        page.get(BAIDU_URL)
-        page.wait.load_start(timeout=5)
         with open(file_path, 'r', encoding='utf-8') as file:
             raw_urls = file.readlines()
     except KeyboardInterrupt:
@@ -477,6 +532,7 @@ def iterate_api(file_path):
 
     # 断点续传策略：在开始处理某个 url 前就写入 visited_file，确保中断后不重复
     # 如果您希望“只有真正发送成功才算访问过”，可把写入逻辑移动到 process_tab 成功后。
+    processed = 0
     try:
         with open(visited_file, 'a', encoding='utf-8') as vf:
             for url in remaining_urls:
@@ -499,7 +555,13 @@ def iterate_api(file_path):
                     vf.flush()
                     visited_urls.add(url)
 
-                process_tab(page, url, success_counter, total_len)
+                processed += 1
+                if not run_step(process_tab, STEP_TIMEOUT, page, url, success_counter, total_len):
+                    logger.warning('第 %s 条卡死，重启浏览器后继续', processed)
+                    page = restart_browser(page)
+                elif RESTART_EVERY > 0 and processed % RESTART_EVERY == 0:
+                    logger.info('已处理 %s 条，按计划重启浏览器', processed)
+                    page = restart_browser(page)
 
     except KeyboardInterrupt:
         STOP_EVENT.set()
