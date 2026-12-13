@@ -2,7 +2,7 @@
 browser:
   baidu_url: 'https://www.baidu.com/'
   tel_number: '16602895149'
-  tel_name: '闲'
+  tel_name: '刘洪'
   enable_otp: false
   chrome_options:
     no_imgs: false
